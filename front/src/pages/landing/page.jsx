@@ -4,7 +4,11 @@ import {
   Package, ShieldCheck, SlidersHorizontal, Star, Storefront, UserPlus,
 } from '@phosphor-icons/react';
 import heroEmpreendedora from '../../assets/hero-empreendedora.webp';
+import SponsorBanner from './SponsorBanner.jsx';
 import './LandingPage.css';
+
+// Defina um objeto de campanha para exibir um patrocinador ativo no lugar do banner institucional.
+const ACTIVE_SPONSOR_CAMPAIGN = null;
 
 const funcionalidades = [
   { icon: Package, titulo: 'Cadastro de produtos', texto: 'Registre produtos e serviços com custo, tempo de produção e categoria.' },
@@ -22,7 +26,6 @@ const etapas = [
 ];
 
 const faq = [
-  ['O Precifique é mesmo gratuito?', 'Sim, 100% gratuito. Sem planos pagos, cartão de crédito ou surpresas.'],
   ['Meus dados ficam salvos?', 'Sim. Os dados são salvos automaticamente no navegador atual e persistem entre sessões. Eles não sincronizam entre dispositivos.'],
   ['Funciona no celular?', 'Sim, o sistema é responsivo e funciona em computadores, tablets e celulares.'],
   ['Preciso instalar alguma coisa?', 'Não. O Precifique funciona diretamente no navegador.'],
@@ -60,7 +63,7 @@ export default function LandingPage() {
         <section className="lp-hero">
           <div className="lp-hero-inner">
             <div className="lp-hero-copy">
-              <p className="lp-hero-badge"><ShieldCheck size={18} /> 100% gratuito, sem cartão</p>
+              <p className="lp-hero-badge"><ShieldCheck size={18} /> Precificação clara e segura</p>
               <h1 className="lp-hero-titulo">Preço certo. <span>Negócio forte.</span></h1>
               <p className="lp-hero-subtitulo">Calcule custos, defina sua margem e descubra quanto cobrar com segurança.</p>
               <div className="lp-hero-acoes">
@@ -124,6 +127,8 @@ export default function LandingPage() {
             <Link to="/cadastro" className="lp-btn-verde lp-btn-lg lp-step-cta">Criar minha conta <ArrowRight size={19} /></Link>
           </div>
         </section>
+
+        <SponsorBanner campaign={ACTIVE_SPONSOR_CAMPAIGN} />
 
         <section className="lp-section" id="depoimentos">
           <div className="lp-section-inner">
