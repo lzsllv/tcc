@@ -23,18 +23,10 @@ function ProtectedRoute({ children }) {
   return children;
 }
 
-function HomeRoute() {
-  const { usuarioLogado, authStatus } = useApp();
-
-  if (authStatus === 'loading') return null;
-
-  return usuarioLogado ? <Navigate to="/dashboard" replace /> : <LandingPage />;
-}
-
 export default function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<HomeRoute />} />
+      <Route path="/" element={<LandingPage />} />
       <Route path="/login" element={<Login />} />
       <Route path="/cadastro" element={<Cadastro />} />
       <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />

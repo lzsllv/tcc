@@ -1,7 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { LocalAccountStore } from '../features/auth/store/localAccountStore.js';
 import { AppProvider } from '../context/AppProvider.jsx';
 import AppRoutes from './AppRoutes.jsx';
 
@@ -25,18 +24,10 @@ test('redireciona uma rota protegida para o login sem sessão', async () => {
   expect(await screen.findByRole('heading', { name: 'Bem-vindo de volta' })).toBeTruthy();
 });
 
-test('redireciona a raiz para o dashboard com sessão local', async () => {
-  const store = new LocalAccountStore(localStorage);
-  store.addAccount({
-    id: 'user-1',
-    name: 'Ana Local',
-    email: 'ana@example.com',
-    salt: 'salt',
-    passwordHash: 'hash',
-    iterations: 1,
-    algorithm: 'test',
-  });
-  store.setSessionAccountId('user-1');
+test('mantém a landing page na raiz mesmo com uma sessão ativa', async () => {
+  localStorage.setItem('precifique:backend-session:v1', JSON.stringify({
+    user: { id: 'user-1', name: 'Ana Local', email: 'ana@example.com' },
+  }));
 
   render(
     <AppProvider>
@@ -46,5 +37,7 @@ test('redireciona a raiz para o dashboard com sessão local', async () => {
     </AppProvider>,
   );
 
-  expect(await screen.findByRole('heading', { name: 'Olá, Ana' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: /Preço certo/ })).toBeTruthy();
+  expect(screen.getAllByRole('link', { name: 'Entrar' })
+    .every(link => link.getAttribute('href') === '/login')).toBe(true);
 });

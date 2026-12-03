@@ -1,34 +1,82 @@
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChartBar, ChartLineUp, Coins, MagicWand, Package, Tag } from '@phosphor-icons/react';
 import Navbar from '../../components/layout/Navbar';
 import { useApp } from '../../context/AppContext.js';
+import { fetchBackendProducts } from '../../services/products.js';
+import { legacyProductIdFromOfferId } from '../../features/offers/domain/legacyProducts.js';
+import { calculateUnitProductionCostCents } from '../../features/reports/domain/unitProductionCost.js';
 import '../../features/reports/styles/Dashboard.css';
 
 export default function Dashboard() {
   const {
-    usuarioLogado, produtos, workspaceError, workspaceStatus,
-    totalCustosFixos, calcularCustoTotal, calcularPrecoSugerido,
+    usuarioLogado, produtos, workspace, workspaceError, workspaceStatus,
+    totalCustosFixos, calcularPrecoSugerido,
     configuracoes, podeCarregarDemo, carregarDemo,
   } = useApp();
   const [demoLoading, setDemoLoading] = useState(false);
   const [demoFeedback, setDemoFeedback] = useState(null);
+  const [produtosServidor, setProdutosServidor] = useState([]);
+  const [statusProdutosServidor, setStatusProdutosServidor] = useState('loading');
+  const [erroProdutosServidor, setErroProdutosServidor] = useState('');
+  const linkedLegacyProductIds = useMemo(() => new Set((workspace?.offers ?? [])
+    .map(offer => legacyProductIdFromOfferId(offer.id))
+    .filter(Boolean)), [workspace]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchBackendProducts({ signal: controller.signal })
+      .then(items => {
+        setProdutosServidor(items.filter(product => Number(product.ativo ?? 1) !== 0
+          && !linkedLegacyProductIds.has(String(product.id_produto))));
+        setStatusProdutosServidor('ready');
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        setErroProdutosServidor(error.message || 'Não foi possível carregar os produtos do servidor.');
+        setStatusProdutosServidor('error');
+      });
+
+    return () => controller.abort();
+  }, [linkedLegacyProductIds]);
 
   const totalCustos = totalCustosFixos();
-  const precos = produtos.map(calcularPrecoSugerido);
+  const produtosVisiveis = [
+    ...produtos.map(product => ({ source: 'workspace', item: product })),
+    ...produtosServidor.map(product => ({ source: 'server', item: product })),
+  ];
+  const precos = [
+    ...produtos.map(calcularPrecoSugerido),
+    ...produtosServidor.map(product => {
+      if (product.preco_minimo == null) return null;
+      const price = Number(product.preco_minimo);
+      return Number.isFinite(price) ? price : null;
+    }),
+  ];
   const precoMedio = precos.some(price => price === null) ? null
     : precos.length ? precos.reduce((total, price) => total + price, 0) / precos.length : 0;
 
   function fmt(v) {
-    if (v === null) return 'Indisponível';
-    return Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+    const value = Number(v);
+    if (v === null || !Number.isFinite(value)) return 'Indisponível';
+    return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  }
+
+  function unitProductionCost(item, source) {
+    const cents = calculateUnitProductionCostCents({
+      product: item,
+      source,
+      workspace,
+      settings: configuracoes,
+    });
+    return cents === null ? null : cents / 100;
   }
 
   const nome = usuarioLogado?.nome?.split(' ')[0];
   const kpis = [
-    { Icon: Package, label: 'Produtos cadastrados', valor: produtos.length },
+    { Icon: Package, label: 'Produtos cadastrados', valor: produtosVisiveis.length },
     { Icon: Coins, label: 'Total de custos fixos', valor: fmt(totalCustos), destaque: true },
-    { Icon: Tag, label: 'Preço médio sugerido', valor: fmt(precoMedio), destaque: true },
+    { Icon: Tag, label: 'Preço médio de referência', valor: fmt(precoMedio), destaque: true },
     { Icon: ChartLineUp, label: 'Margem de lucro', valor: `${configuracoes.margemLucro}%` },
   ];
   const acoes = [
@@ -77,6 +125,8 @@ export default function Dashboard() {
 
         {workspaceError && <div className="alerta-erro" role="alert">Não foi possível carregar os dados do backend: {workspaceError}</div>}
         {workspaceStatus === 'loading' && <div className="alerta-aviso" role="status">Carregando dados do backend...</div>}
+        {statusProdutosServidor === 'loading' && <div className="alerta-aviso" role="status">Carregando produtos do servidor...</div>}
+        {statusProdutosServidor === 'error' && <div className="alerta-erro" role="alert">Não foi possível carregar os produtos do servidor: {erroProdutosServidor}</div>}
 
         {demoFeedback && (
           <p className={`dashboard-demo-feedback alerta-${demoFeedback.type}`} role={demoFeedback.type === 'erro' ? 'alert' : 'status'}>
@@ -109,7 +159,7 @@ export default function Dashboard() {
 
           <div className="card dashboard-produtos">
             <h2 className="secao-titulo">Seus produtos</h2>
-            {produtos.length === 0 ? (
+            {produtosVisiveis.length === 0 ? (
               <div className="estado-vazio">
                 <span className="estado-vazio-icone"><Package size={32} /></span>
                 <p>Nenhum produto cadastrado ainda.</p>
@@ -118,14 +168,16 @@ export default function Dashboard() {
             ) : (
               <div className="tabela-wrapper">
                 <table className="tabela">
-                  <thead><tr><th>Produto</th><th>Categoria</th><th>Custo total</th><th>Preço sugerido</th></tr></thead>
+                  <thead><tr><th>Produto</th><th>Categoria</th><th>Custo unitário de produção</th><th>Preço de referência</th></tr></thead>
                   <tbody>
-                    {produtos.map(p => (
-                      <tr key={p.id}>
-                        <td className="tabela-nome-produto">{p.nome}</td>
-                        <td><span className="badge">{p.categoria}</span></td>
-                        <td>{fmt(calcularCustoTotal(p))}</td>
-                        <td className="preco-sugerido">{fmt(calcularPrecoSugerido(p))}</td>
+                    {produtosVisiveis.map(({ source, item }) => (
+                      <tr key={`${source}-${source === 'server' ? item.id_produto : item.id}`}>
+                        <td className="tabela-nome-produto">{item.nome}</td>
+                        <td><span className="badge">{source === 'server' ? item.tipo || 'Sem categoria' : item.categoria}</span></td>
+                        <td>{fmt(unitProductionCost(item, source))}</td>
+                        <td className="preco-sugerido">{fmt(source === 'server'
+                          ? item.preco_minimo == null ? null : Number(item.preco_minimo)
+                          : calcularPrecoSugerido(item))}</td>
                       </tr>
                     ))}
                   </tbody>

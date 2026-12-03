@@ -8,6 +8,7 @@ import { archiveOffer, deleteOffer } from '../../features/offers/services/offers
 import { priceOfferForChannel } from '../../features/offers/services/offerPricing.js';
 import { selectSalesChannel } from '../../features/sales-channels/services/salesChannels.js';
 import { calculateOfferVariableCost } from '../../features/offers/domain/offers.js';
+import { legacyProductIdFromOfferId } from '../../features/offers/domain/legacyProducts.js';
 import { formatCents } from '../../features/pricing/domain/money.js';
 import '../../styles/Pagina.css';
 import '../../features/offers/styles/Produtos.css';
@@ -80,13 +81,16 @@ export default function Produtos() {
 
   const ingredientsById = useMemo(() => Object.fromEntries((workspace?.ingredients ?? []).map(item => [item.id, item])), [workspace]);
   const activeChannels = useMemo(() => (workspace?.salesChannels ?? []).filter(channel => channel.active), [workspace]);
+  const linkedLegacyProductIds = useMemo(() => new Set((workspace?.offers ?? [])
+    .map(offer => legacyProductIdFromOfferId(offer.id))
+    .filter(Boolean)), [workspace]);
   const selectedChannelId = activeChannels.some(channel => channel.id === workspace?.settings?.selectedSalesChannelId)
     ? workspace.settings.selectedSalesChannelId
     : activeChannels.find(channel => channel.isDefault)?.id ?? activeChannels[0]?.id;
   const categories = useMemo(() => [...new Set([
     ...(workspace?.offers ?? []).map(offer => offer.category),
-    ...backendProducts.map(product => product.tipo).filter(Boolean),
-  ])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [workspace, backendProducts]);
+    ...backendProducts.filter(product => !linkedLegacyProductIds.has(String(product.id_produto))).map(product => product.tipo).filter(Boolean),
+  ])].sort((a, b) => a.localeCompare(b, 'pt-BR')), [workspace, backendProducts, linkedLegacyProductIds]);
   const offers = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('pt-BR');
     return (workspace?.offers ?? [])
@@ -99,6 +103,7 @@ export default function Produtos() {
     const term = search.trim().toLocaleLowerCase('pt-BR');
     if (kind === 'service') return [];
     return backendProducts.filter(product => {
+      if (linkedLegacyProductIds.has(String(product.id_produto))) return false;
       const matchesCategory = category === 'all' || product.tipo === category;
       const searchableText = [product.nome, product.tipo, product.descricao]
         .filter(Boolean)
@@ -106,7 +111,7 @@ export default function Produtos() {
         .toLocaleLowerCase('pt-BR');
       return matchesCategory && (!term || searchableText.includes(term));
     });
-  }, [backendProducts, category, kind, search]);
+  }, [backendProducts, category, kind, search, linkedLegacyProductIds]);
   const visibleItems = useMemo(() => [
     ...offers.map(offer => ({ source: 'workspace', item: offer, name: offer.name, active: offer.active })),
     ...filteredBackendProducts.map(product => ({
@@ -224,12 +229,13 @@ export default function Produtos() {
                 }
 
                 const offer = item;
+                const legacyProductId = legacyProductIdFromOfferId(offer.id);
                 const value = costs(offer);
                 const channelPricing = pricing(offer);
                 return <article key={`workspace-${offer.id}`} className={`card produto-card ${offer.active ? '' : 'produto-card-arquivado'}`}>
                   <div className="produto-card-header">
                     <div><div className="produto-identidade">{offer.image && <img src={offer.image} alt={`Foto de ${offer.name}`} loading="lazy" />}<h2>{offer.name}</h2>{!offer.active && <span className="produto-status">Arquivado</span>}</div><div className="produto-badges"><span className="badge">{offer.kind === 'product' ? 'Produto' : 'Serviço'}</span><span>{offer.category}</span><span>Ficha técnica</span></div></div>
-                    {offer.active && <div className="acoes"><Link className="btn-editar" to={`/produtos/${offer.id}/editar`} aria-disabled={saving} onClick={event => saving && event.preventDefault()}><PencilSimple size={15} /> Editar</Link><button className="produto-arquivar" onClick={() => archive(offer)} title="Arquivar" disabled={saving}><Archive size={16} /></button><button className="btn-excluir" onClick={() => remove(offer)} title="Excluir" disabled={saving}><Trash size={15} /></button></div>}
+                    {offer.active && <div className="acoes"><Link className="btn-editar" to={`/produtos/${legacyProductId ?? offer.id}/editar`} aria-disabled={saving} onClick={event => saving && event.preventDefault()}><PencilSimple size={15} /> Editar</Link><button className="produto-arquivar" onClick={() => archive(offer)} title="Arquivar" disabled={saving}><Archive size={16} /></button><button className="btn-excluir" onClick={() => remove(offer)} title="Excluir" disabled={saving}><Trash size={15} /></button></div>}
                   </div>
                   <div className="produto-metricas"><div><span>Materiais do lote</span><strong>{value ? formatCents(value.materialCostCents) : 'Indisponível'}</strong></div><div><span>Mão de obra do lote</span><strong>{value ? formatCents(value.laborCostCents) : 'Indisponível'}</strong></div><div className="produto-custo-chave"><span>Custo por unidade</span><strong>{value ? formatCents(value.unitCostCents) : 'Indisponível'}</strong></div><div><span>Planejamento mensal</span><strong>{offer.expectedMonthlySales || 0} vendas</strong></div></div>
                   {offer.active && channelPricing?.error && <div className="produto-precos-erro">Não foi possível calcular os preços: {channelPricing.error}</div>}

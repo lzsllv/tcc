@@ -5,7 +5,9 @@ import Navbar from '../../components/layout/Navbar';
 import { useApp } from '../../context/AppContext.js';
 import { fetchBackendProducts, updateBackendProduct } from '../../services/products.js';
 import { createOffer, updateOffer } from '../../features/offers/services/offers.js';
+import { createIngredient } from '../../features/ingredients/services/ingredients.js';
 import { calculateOfferVariableCost } from '../../features/offers/domain/offers.js';
+import { legacyCostIngredientId, legacyProductOfferId } from '../../features/offers/domain/legacyProducts.js';
 import { percentToBps } from '../../features/pricing/domain/money.js';
 import { OfferCompositionSection } from '../../features/offers/components/OfferCompositionSection.jsx';
 import { OfferCostSummary } from '../../features/offers/components/OfferCostSummary.jsx';
@@ -20,6 +22,8 @@ export default function FichaTecnica() {
   const app = useApp();
   const loading = app.workspaceStatus === 'loading' || app.workspaceStatus === 'idle';
   const existing = app.workspace?.offers?.find(offer => offer.id === id);
+  const linkedOfferId = /^\d+$/.test(id ?? '') ? legacyProductOfferId(id) : null;
+  const linkedOffer = app.workspace?.offers?.find(offer => offer.id === linkedOfferId);
   const [backendLookup, setBackendLookup] = useState(null);
 
   useEffect(() => {
@@ -46,24 +50,74 @@ export default function FichaTecnica() {
   if (backendLookup?.id !== id) return <div><Navbar /><main className="pagina-container"><div className="card estado-vazio"><p>Carregando produto...</p></div></main></div>;
   if (backendLookup.error) return <div><Navbar /><main className="pagina-container"><div className="alerta-erro" role="alert">{backendLookup.error}</div><Link className="btn-primary btn-estado-vazio" to="/produtos">Voltar aos produtos</Link></main></div>;
   if (!backendLookup.product) return <div><Navbar /><main className="pagina-container"><div className="card estado-vazio"><p>Produto não encontrado.</p><Link className="btn-primary btn-estado-vazio" to="/produtos">Voltar aos produtos</Link></div></main></div>;
-  return <BackendProductEditor key={id} product={backendLookup.product} />;
+  return <BackendProductEditor key={id} product={backendLookup.product} app={app} linkedOffer={linkedOffer} />;
 }
 
-function BackendProductEditor({ product }) {
+function BackendProductEditor({ product, app, linkedOffer }) {
   const navigate = useNavigate();
+  const { workspace } = app;
+  const offerId = legacyProductOfferId(product.id_produto);
+  const legacyIngredientId = legacyCostIngredientId(product.id_produto);
   const [form, setForm] = useState(() => ({
-    nome: product.nome ?? '',
+    ...(linkedOffer ? offerToForm(linkedOffer) : {
+      ...EMPTY_OFFER_FORM,
+      name: product.nome ?? '',
+      category: product.tipo ?? '',
+      batchTimeMinutes: String(Number(product.tempo_producao || 0) * 60),
+      components: [{
+        localId: legacyIngredientId,
+        ingredientId: legacyIngredientId,
+        quantity: '1',
+        unit: 'un',
+        waste: '0',
+      }],
+    }),
     descricao: product.descricao ?? '',
-    tipo: product.tipo ?? '',
-    custo_direto: product.custo_direto ?? '',
-    tempo_producao: product.tempo_producao ?? '',
-    preco_minimo: product.preco_minimo ?? '',
   }));
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState('');
   const imagePreviewUrl = useRef('');
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
+  const legacyIngredient = useMemo(() => workspace?.ingredients?.find(item => item.id === legacyIngredientId) ?? ({
+    id: legacyIngredientId,
+    name: `Custo direto anterior - ${product.nome}`,
+    category: 'other',
+    purchasePriceCents: Math.round(Number(product.custo_direto || 0) * 100),
+    purchaseQuantity: 1,
+    purchaseUnit: 'un',
+    active: true,
+  }), [workspace, legacyIngredientId, product.custo_direto, product.nome]);
+  const ingredientsById = useMemo(() => ({
+    ...Object.fromEntries((workspace?.ingredients ?? []).map(item => [item.id, item])),
+    [legacyIngredientId]: legacyIngredient,
+  }), [workspace, legacyIngredientId, legacyIngredient]);
+  const selectableIngredients = useMemo(() => {
+    const selected = new Set(form.components.map(component => component.ingredientId));
+    const available = (workspace?.ingredients ?? []).filter(item => item.active || selected.has(item.id));
+    if (selected.has(legacyIngredientId) && !available.some(item => item.id === legacyIngredientId)) {
+      available.push(legacyIngredient);
+    }
+    return available;
+  }, [workspace, form.components, legacyIngredientId, legacyIngredient]);
+  const preview = useMemo(() => {
+    try {
+      return calculateOfferVariableCost({
+        batchYield: numberFromInput(form.batchYield),
+        batchTimeMinutes: numberFromInput(form.batchTimeMinutes || 0),
+        components: form.components
+          .filter(component => component.ingredientId && numberFromInput(component.quantity) > 0)
+          .map(component => ({
+            ingredientId: component.ingredientId,
+            quantity: numberFromInput(component.quantity),
+            unit: component.unit,
+            wasteBps: percentToBps(component.waste || 0),
+          })),
+      }, ingredientsById, workspace?.settings?.laborHourCents ?? 0);
+    } catch {
+      return null;
+    }
+  }, [form, ingredientsById, workspace]);
 
   useEffect(() => () => {
     if (imagePreviewUrl.current) URL.revokeObjectURL(imagePreviewUrl.current);
@@ -88,7 +142,51 @@ function BackendProductEditor({ product }) {
     imagePreviewUrl.current = URL.createObjectURL(file);
     setImagePreview(imagePreviewUrl.current);
     setImageFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') {
+        setMessage('Não foi possível carregar a foto selecionada.');
+        return;
+      }
+      change('image', reader.result);
+      setMessage('');
+    };
+    reader.onerror = () => setMessage('Não foi possível ler a foto selecionada.');
+    reader.readAsDataURL(file);
+  }
+
+  function addComponent() {
+    const ingredient = selectableIngredients.find(item => item.active && !form.components.some(component => component.ingredientId === item.id));
+    if (!ingredient) {
+      setMessage('Cadastre ou disponibilize outro insumo antes de adicionar um item.');
+      return;
+    }
     setMessage('');
+    setForm(current => ({
+      ...current,
+      components: [...current.components, {
+        localId: crypto.randomUUID(),
+        ingredientId: ingredient.id,
+        quantity: '',
+        unit: ingredient.purchaseUnit,
+        waste: '0',
+      }],
+    }));
+  }
+
+  function updateComponent(index, field, value) {
+    setForm(current => ({
+      ...current,
+      components: current.components.map((component, position) => {
+        if (position !== index) return component;
+        if (field === 'ingredientId') return { ...component, ingredientId: value, unit: ingredientsById[value].purchaseUnit };
+        return { ...component, [field]: value };
+      }),
+    }));
+  }
+
+  function removeComponent(index) {
+    setForm(current => ({ ...current, components: current.components.filter((_, position) => position !== index) }));
   }
 
   async function submit(event) {
@@ -96,13 +194,32 @@ function BackendProductEditor({ product }) {
     setSaving(true);
     setMessage('');
     try {
+      const offerInput = formToOfferInput(form);
       await updateBackendProduct({
         ...product,
-        ...form,
-        custo_direto: Number(form.custo_direto),
-        tempo_producao: Number(form.tempo_producao),
-        preco_minimo: form.preco_minimo === '' ? null : Number(form.preco_minimo),
+        nome: form.name,
+        descricao: form.descricao,
+        tipo: form.category,
+        custo_direto: Number(product.custo_direto || 0),
+        tempo_producao: numberFromInput(form.batchTimeMinutes || 0) / 60,
+        preco_minimo: product.preco_minimo == null ? null : Number(product.preco_minimo),
       }, imageFile);
+      await app.atualizarWorkspace(current => {
+        let next = current;
+        const includesLegacyCost = offerInput.components.some(component => component.ingredientId === legacyIngredientId);
+        if (includesLegacyCost && !next.ingredients.some(item => item.id === legacyIngredientId)) {
+          next = createIngredient(next, {
+            name: `Custo direto anterior - ${product.nome}`,
+            category: 'other',
+            purchasePriceCents: Math.round(Number(product.custo_direto || 0) * 100),
+            purchaseQuantity: 1,
+            purchaseUnit: 'un',
+          }, { id: legacyIngredientId });
+        }
+        return linkedOffer
+          ? updateOffer(next, linkedOffer.id, offerInput)
+          : createOffer(next, offerInput, { id: offerId });
+      });
       navigate('/produtos', { replace: true, state: { saved: true, savedMessage: 'Produto atualizado com sucesso.' } });
     } catch (error) {
       setMessage(error.message || 'Não foi possível atualizar o produto.');
@@ -114,15 +231,15 @@ function BackendProductEditor({ product }) {
   return <div>
     <Navbar />
     <main className="pagina-container ficha-container">
-      <div className="pagina-cabecalho ficha-cabecalho"><div><Link to="/produtos" className="ficha-voltar"><ArrowLeft size={16} /> Produtos e serviços</Link><h1 className="pagina-titulo">Editar produto</h1><p className="pagina-subtitulo">Atualize os dados deste produto cadastrado no servidor.</p></div></div>
+      <div className="pagina-cabecalho ficha-cabecalho"><div><Link to="/produtos" className="ficha-voltar"><ArrowLeft size={16} /> Produtos e serviços</Link><h1 className="pagina-titulo">Editar produto</h1><p className="pagina-subtitulo">Atualize os dados do produto e monte sua ficha técnica com insumos.</p></div></div>
       {message && <div className="alerta-erro" role="alert">{message}</div>}
       <form className="ficha-layout" onSubmit={submit}>
         <div className="ficha-secoes">
           <section className="card ficha-secao">
             <div className="ficha-secao-cabecalho"><span>01</span><div><h2>Identificação</h2><p>Defina o nome, a categoria e a foto do produto.</p></div></div>
             <div className="form-grid">
-              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-name">Nome</label><input id="backend-product-name" className="input-field" value={form.nome} onChange={event => change('nome', event.target.value)} maxLength={120} required /></div>
-              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-category">Categoria</label><input id="backend-product-category" className="input-field" value={form.tipo} onChange={event => change('tipo', event.target.value)} maxLength={50} required /></div>
+              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-name">Nome</label><input id="backend-product-name" className="input-field" value={form.name} onChange={event => change('name', event.target.value)} maxLength={120} required /></div>
+              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-category">Categoria</label><input id="backend-product-category" className="input-field" value={form.category} onChange={event => change('category', event.target.value)} maxLength={50} required /></div>
             </div>
             <div className="campo-grupo ficha-foto"><label className="input-label" htmlFor="backend-product-image">Foto do produto</label>
               {(imagePreview || product.imagem) ? <div className="ficha-foto-preview"><img src={imagePreview || product.imagem} alt={imagePreview ? 'Prévia da nova foto' : `Foto atual de ${product.nome}`} /><span>{imageFile?.name || 'Foto atual'}</span></div> : <label className="ficha-foto-upload" htmlFor="backend-product-image"><ImageSquare size={24} /><span>Escolher uma foto</span><small>PNG, JPEG ou WebP, até 400 KB</small></label>}
@@ -131,21 +248,11 @@ function BackendProductEditor({ product }) {
             </div>
             <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-description">Descrição</label><textarea id="backend-product-description" className="input-field" value={form.descricao} onChange={event => change('descricao', event.target.value)} maxLength={255} /></div>
           </section>
-          <section className="card ficha-secao">
-            <div className="ficha-secao-cabecalho"><span>02</span><div><h2>Custos e produção</h2><p>Revise os valores usados no cadastro do produto.</p></div></div>
-            <div className="form-grid">
-              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-cost">Custo direto (R$)</label><input id="backend-product-cost" className="input-field" type="number" min="0" step="0.01" value={form.custo_direto} onChange={event => change('custo_direto', event.target.value)} required /></div>
-              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-time">Tempo de produção</label><input id="backend-product-time" className="input-field" type="number" min="0" step="0.01" value={form.tempo_producao} onChange={event => change('tempo_producao', event.target.value)} required /></div>
-              <div className="campo-grupo"><label className="input-label" htmlFor="backend-product-price">Preço mínimo (R$)</label><input id="backend-product-price" className="input-field" type="number" min="0" step="0.01" value={form.preco_minimo} onChange={event => change('preco_minimo', event.target.value)} /></div>
-            </div>
-          </section>
+          {!linkedOffer && <p className="input-hint">O custo direto atual será preservado como um insumo inicial. Você pode ajustar esse valor, removê-lo ou complementar a composição com outros insumos.</p>}
+          <OfferCompositionSection form={form} ingredientsById={ingredientsById} selectableIngredients={selectableIngredients} onAdd={addComponent} onUpdate={updateComponent} onRemove={removeComponent} />
+          <OfferProductionSection form={form} onChange={change} />
         </div>
-        <aside className="card ficha-resumo">
-          <span className="ficha-resumo-eyebrow">Cadastro do servidor</span>
-          <h2>{form.nome.trim() || 'Produto'}</h2>
-          <p>As alterações serão salvas no cadastro existente. A foto atual será mantida se nenhuma nova imagem for selecionada.</p>
-          <div className="ficha-resumo-acoes"><button className="btn-primary" type="submit" disabled={saving}>{saving ? 'Salvando...' : 'Salvar alterações'}</button><Link className="btn-secondary" to="/produtos">Cancelar</Link></div>
-        </aside>
+        <OfferCostSummary form={form} preview={preview} saving={saving} editing />
       </form>
     </main>
   </div>;

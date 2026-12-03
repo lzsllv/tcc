@@ -3,7 +3,9 @@ import { Package } from '@phosphor-icons/react';
 import Navbar from '../../components/layout/Navbar';
 import { useApp } from '../../context/AppContext.js';
 import { fetchBackendProducts } from '../../services/products.js';
+import { legacyProductIdFromOfferId } from '../../features/offers/domain/legacyProducts.js';
 import { calculateServerProductSimulation } from '../../features/reports/domain/serverProductSimulation.js';
+import { calculateUnitProductionCostCents } from '../../features/reports/domain/unitProductionCost.js';
 import '../../styles/Pagina.css';
 import '../../features/reports/styles/Simulacao.css';
 
@@ -32,9 +34,12 @@ export default function Simulacao() {
     const controller = new AbortController();
     fetchBackendProducts({ signal: controller.signal })
       .then(items => {
-        setProdutosServidor(items
-          .filter(product => Number(product.ativo ?? 1) !== 0)
-          .map(product => ({ ...product, id: `server:${product.id_produto}`, source: 'server' })));
+          const linkedIds = new Set((workspace?.offers ?? [])
+            .map(offer => legacyProductIdFromOfferId(offer.id))
+            .filter(Boolean));
+          setProdutosServidor(items
+            .filter(product => Number(product.ativo ?? 1) !== 0 && !linkedIds.has(String(product.id_produto)))
+            .map(product => ({ ...product, id: `server:${product.id_produto}`, source: 'server' })));
         setStatusProdutosServidor('ready');
       })
       .catch(error => {
@@ -44,7 +49,7 @@ export default function Simulacao() {
       });
 
     return () => controller.abort();
-  }, []);
+  }, [workspace]);
 
   const produtosDisponiveis = [...produtos, ...produtosServidor];
   const produtoAtual = produtosDisponiveis.find(product => String(product.id) === produtoSelecionado) || null;
@@ -62,6 +67,17 @@ export default function Simulacao() {
   const precoSugeridoRef = isProdutoServidor
     ? simulacaoProdutoServidor.suggestedPrice
     : produtoAtual ? calcularPrecoSugerido(produtoAtual) : null;
+  const custoUnitarioProducaoCents = produtoAtual
+    ? calculateUnitProductionCostCents({
+      product: produtoAtual,
+      source: isProdutoServidor ? 'server' : 'workspace',
+      workspace,
+      settings: configuracoes,
+    })
+    : null;
+  const custoUnitarioProducao = custoUnitarioProducaoCents === null
+    ? null
+    : custoUnitarioProducaoCents / 100;
 
   function fmt(v) {
     if (v === null || !Number.isFinite(Number(v))) return 'Indisponível';
@@ -81,7 +97,15 @@ export default function Simulacao() {
       ? (lucroUnitario / Number(precoVenda)) * 100
       : 0;
     const emPrejuizo = Number(precoVenda) < custoTotal;
-    setResultado({ produto: produtoAtual, custoTotal, lucroMensal, lucroUnitario, margemSobreVenda, emPrejuizo });
+    setResultado({
+      produto: produtoAtual,
+      custoUnitarioProducao,
+      custoTotal,
+      lucroMensal,
+      lucroUnitario,
+      margemSobreVenda,
+      emPrejuizo,
+    });
   }
 
   return (
@@ -178,8 +202,12 @@ export default function Simulacao() {
                 <strong>{resultado.produto.nome}</strong>
               </div>
               <div className="resumo-linha">
-                <span>Custo total unitário:</span>
-                <strong>{fmt(resultado.custoTotal)}</strong>
+              <span>Custo unitário de produção:</span>
+              <strong>{fmt(resultado.custoUnitarioProducao)}</strong>
+              </div>
+              <div className="resumo-linha">
+              <span>Custo total unitário com rateio e taxas:</span>
+              <strong>{fmt(resultado.custoTotal)}</strong>
               </div>
               <div className="resumo-linha">
                 <span>Preço de venda:</span>

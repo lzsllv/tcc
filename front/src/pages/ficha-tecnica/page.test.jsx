@@ -51,17 +51,29 @@ test('usa o mesmo editor de página para editar um produto carregado do servidor
     imagem: null,
   }]);
   updateBackendProduct.mockResolvedValue({ affectedRows: 1 });
-  useApp.mockReturnValue({
+  const app = {
     workspaceStatus: 'ready',
     workspaceError: null,
-    workspace: { offers: [], ingredients: [], settings: { laborHourCents: 0 } },
-    atualizarWorkspace: vi.fn(),
-  });
+    workspace: {
+      ownerId: 'user-1',
+      offers: [],
+      ingredients: [],
+      salesChannels: [],
+      settings: { laborHourCents: 0, defaultMarginBps: 2000 },
+    },
+    atualizarWorkspace: vi.fn(async updater => {
+      app.workspace = updater(app.workspace);
+      return app.workspace;
+    }),
+  };
+  useApp.mockReturnValue(app);
 
   renderEditor('/produtos/24/editar');
 
   expect(await screen.findByRole('heading', { name: 'Editar produto' })).toBeTruthy();
   expect(screen.getByLabelText('Nome').value).toBe('Bolo do servidor');
+  expect(screen.getByText('Custo direto anterior - Bolo do servidor')).toBeTruthy();
+  expect(screen.getByLabelText('Tempo do lote (minutos)').value).toBe('150');
   fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Bolo atualizado' } });
   fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
 
@@ -69,6 +81,13 @@ test('usa o mesmo editor de página para editar um produto carregado do servidor
     expect.objectContaining({ id_produto: 24, nome: 'Bolo atualizado', custo_direto: 35, tempo_producao: 2.5 }),
     null,
   ));
+  expect(app.workspace.offers).toHaveLength(1);
+  expect(app.workspace.offers[0]).toMatchObject({
+    id: 'legacy-product-24',
+    name: 'Bolo atualizado',
+    components: [expect.objectContaining({ ingredientId: 'legacy-cost-24', quantity: 1, unit: 'un' })],
+  });
+  expect(app.workspace.ingredients).toHaveLength(1);
   expect(await screen.findByText('Lista de produtos')).toBeTruthy();
 });
 

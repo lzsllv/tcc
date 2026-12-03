@@ -21,6 +21,7 @@ test('simula produtos do servidor com custo direto, mão de obra, rateio e taxas
 
   assert.equal(result.suggestedPrice, 72.86);
   assert.equal(result.totalCost, 56);
+  assert.equal(result.unitCost, 35);
 });
 
 test('aguarda uma quantidade mensal para calcular o preço do produto do servidor', () => {

@@ -86,6 +86,36 @@ test('exibe no mesmo catálogo produtos do servidor e fichas cadastradas no work
   expect(screen.getByText('2 itens')).toBeTruthy();
 });
 
+test('mantém o produto do servidor como uma ficha única depois de adicionar seus insumos', async () => {
+  fetchBackendProducts.mockResolvedValue([{
+    id_produto: 24,
+    nome: 'Bolo do servidor',
+    tipo: 'Confeitaria',
+    custo_direto: '35.00',
+  }]);
+
+  renderProducts({
+    offers: [{
+      id: 'legacy-product-24',
+      name: 'Bolo do servidor',
+      kind: 'product',
+      category: 'Confeitaria',
+      active: true,
+      components: [],
+      batchYield: 1,
+      batchTimeMinutes: 150,
+      expectedMonthlySales: 0,
+    }],
+    ingredients: [],
+    salesChannels: [],
+    settings: { laborHourCents: 0 },
+  });
+
+  await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
+  expect(screen.getAllByRole('heading', { name: 'Bolo do servidor' })).toHaveLength(1);
+  expect(screen.getByRole('link', { name: 'Editar' }).getAttribute('href')).toBe('/produtos/24/editar');
+});
+
 test('exibe a foto cadastrada junto da ficha técnica', async () => {
   const image = 'data:image/png;base64,cG5n';
   fetchBackendProducts.mockResolvedValue([]);

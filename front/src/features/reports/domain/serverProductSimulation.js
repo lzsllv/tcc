@@ -1,4 +1,5 @@
 import { calculatePriceReferences } from '../../pricing/domain/prices.js';
+import { calculateUnitProductionCostCents } from './unitProductionCost.js';
 
 const fixedCostKeys = ['aluguel', 'energia', 'internet', 'salarios', 'outros'];
 
@@ -37,11 +38,8 @@ export function calculateServerProductSimulation({
     return { suggestedPrice: null, totalCost: null };
   }
 
-  const directCostCents = Math.round(Number(product.custo_direto || 0) * 100);
-  const hourlyLaborCostCents = Math.round(
-    Number(settings.custoHora || 0) * Number(product.tempo_producao || 0) * 100,
-  );
-  const variableCostCents = directCostCents + hourlyLaborCostCents;
+  const variableCostCents = calculateUnitProductionCostCents({ product, source: 'server', settings });
+  if (variableCostCents === null) return { suggestedPrice: null, totalCost: null, unitCost: null };
   const fixedAllocationCents = Math.round(getFixedCostsCents(fixedCosts) / quantity);
   const fees = getChannelFees(workspace);
   const marginBps = Math.round(Number(settings.margemLucro || 0) * 100);
@@ -65,5 +63,5 @@ export function calculateServerProductSimulation({
       + price * fees.percentageFeesBps / 10000
     : null;
 
-  return { suggestedPrice, totalCost };
+  return { suggestedPrice, totalCost, unitCost: variableCostCents / 100 };
 }

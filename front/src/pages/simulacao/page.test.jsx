@@ -63,6 +63,7 @@ test('permite simular o lucro de um produto carregado do servidor', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Simular' }));
 
   await waitFor(() => expect(screen.getAllByText('Bolo do servidor')).toHaveLength(2));
+  expect(screen.getByText('R$ 30,00')).toBeTruthy();
   expect(screen.getByText('R$ 40,00')).toBeTruthy();
   expect(screen.getByText('R$ 200,00')).toBeTruthy();
 });
