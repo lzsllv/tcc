@@ -75,6 +75,14 @@ function seedAccount(store, data) {
   return data;
 }
 
+function localAuthServiceFactory() {
+  return new LocalAuthService(new LocalAccountStore(localStorage));
+}
+
+function localWorkspaceRepositoryFactory(storage) {
+  return new LocalWorkspaceRepository(storage);
+}
+
 function deferred() {
   let resolve;
   let reject;
@@ -104,7 +112,14 @@ test('restaura conta local e persiste atualização sem acesso remoto', async ()
   seedAccount(store, account('user-1', 'Ana', 'ana@example.com'));
   store.setSessionAccountId('user-1');
 
-  render(<AppProvider><Probe /></AppProvider>);
+  render(
+    <AppProvider
+      authServiceFactory={localAuthServiceFactory}
+      workspaceRepositoryFactory={localWorkspaceRepositoryFactory}
+    >
+      <Probe />
+    </AppProvider>,
+  );
 
   await waitFor(() => expect(state()).toMatchObject({ owner: 'user-1', user: 'user-1', status: 'ready' }));
   await act(async () => {
@@ -191,7 +206,14 @@ test('logout remove sessão e limpa os dados visíveis', async () => {
   workspace.settings.businessName = 'Ateliê';
   await repository.saveWorkspace('user-1', workspace);
 
-  render(<AppProvider><Probe /></AppProvider>);
+  render(
+    <AppProvider
+      authServiceFactory={localAuthServiceFactory}
+      workspaceRepositoryFactory={localWorkspaceRepositoryFactory}
+    >
+      <Probe />
+    </AppProvider>,
+  );
   await waitFor(() => expect(state().name).toBe('Ateliê'));
 
   await act(async () => current.logout());
@@ -218,7 +240,10 @@ test('cada conta restaura somente o próprio workspace', async () => {
   });
 
   render(
-    <AppProvider authServiceFactory={() => authService}>
+    <AppProvider
+      authServiceFactory={() => authService}
+      workspaceRepositoryFactory={localWorkspaceRepositoryFactory}
+    >
       <Probe />
     </AppProvider>,
   );
@@ -324,7 +349,14 @@ test('mantém o último workspace válido e expõe erro quando a gravação falh
     saveWorkspace: async () => { throw new Error('falha controlada de gravação'); },
   };
 
-  render(<AppProvider workspaceRepositoryFactory={() => repository}><Probe /></AppProvider>);
+  render(
+    <AppProvider
+      authServiceFactory={localAuthServiceFactory}
+      workspaceRepositoryFactory={() => repository}
+    >
+      <Probe />
+    </AppProvider>,
+  );
   await waitFor(() => expect(state()).toMatchObject({ name: 'Ateliê preservado', status: 'ready' }));
 
   let saveError;
@@ -372,7 +404,14 @@ test('salva configurações da demonstração sem regravar o logo interno', asyn
   seedAccount(store, account('user-1', 'Ana', 'ana@example.com'));
   store.setSessionAccountId('user-1');
 
-  render(<AppProvider><Probe /></AppProvider>);
+  render(
+    <AppProvider
+      authServiceFactory={localAuthServiceFactory}
+      workspaceRepositoryFactory={localWorkspaceRepositoryFactory}
+    >
+      <Probe />
+    </AppProvider>,
+  );
   await waitFor(() => expect(state().status).toBe('ready'));
   await act(async () => current.carregarDemo());
 
