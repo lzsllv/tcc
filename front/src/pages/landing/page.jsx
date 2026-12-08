@@ -20,7 +20,7 @@ const funcionalidades = [
 ];
 
 const etapas = [
-  { icon: UserPlus, titulo: 'Crie sua conta' },
+  { icon: UserPlus, titulo: 'Crie sua conta', texto: 'Cadastro rápido com nome, e-mail e senha.' },
   { icon: Storefront, titulo: 'Configure seu negócio', texto: 'Informe custos fixos, margem e custo da sua hora.' },
   { icon: Check, titulo: 'Cadastre e precifique', texto: 'Adicione seus produtos e consulte o preço sugerido.' },
 ];
