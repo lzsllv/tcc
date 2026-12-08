@@ -237,6 +237,13 @@ async arquivarProdutos(request, response) {
             dados: resultado
         });
     } catch (error) {
+        if (error.code === 'ER_BAD_FIELD_ERROR' && /ativo/i.test(error.message || '')) {
+            return response.status(500).json({
+                sucesso: false,
+                mensagem: 'O banco ainda não está preparado para arquivar produtos. Aplique o script 008-STATUS_PRODUTO.sql e tente novamente.',
+                dados: null
+            });
+        }
         return response.status(500).json({
             sucesso: false,
             mensagem: 'Erro ao arquivar o produto.',
